@@ -22,7 +22,7 @@ const MODELS = [
   "gemini-2.5-flash",
 ];
 
-const COOLDOWN_MS = Number(process.env.GEMINI_KEY_COOLDOWN_MS || 45_000);
+const COOLDOWN_MS = Number(process.env.GEMINI_KEY_COOLDOWN_MS || 45000);
 const keyCooldownUntil = new Map();
 let rrIndex = 0;
 
