@@ -1,159 +1,188 @@
+import express from "express";
+import multer from "multer";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import express from "express";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import {
-  createAbortError,
-  isAbortError,
+  generateWithCooldownFallback,
   translateSrtWithProgress,
+  isAbortError,
 } from "./geminiEngine.js";
-import { runOtoranFullDrama } from "./dramaStudioEngine.js";
+import { renderKhmerMp4FromSrt } from "./khmerDubExporter.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const execFileAsync = promisify(execFile);
 
 const app = express();
-app.use(express.json({ limit: "15mb" }));
-app.use(express.static(path.join(__dirname, "public")));
+const PORT = Number(process.env.PORT || 3000);
 
-app.post("/api/translate-srt-stream", async (req, res) => {
-  const { srtText, targetLang, batchSize, concurrency } = req.body || {};
+const publicDir = path.join(__dirname, "public");
+const uploadDir = path.join(__dirname, "uploads");
+const outputDir = path.join(__dirname, "outputs");
 
-  if (!srtText || typeof srtText !== "string" || !srtText.trim()) {
-    return res.status(400).json({ error: "សូមផ្តល់អត្ថបទ SRT (srtText)" });
-  }
+fs.mkdirSync(publicDir, { recursive: true });
+fs.mkdirSync(uploadDir, { recursive: true });
+fs.mkdirSync(outputDir, { recursive: true });
 
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+app.use(express.static(publicDir));
+app.use("/outputs", express.static(outputDir));
+
+const upload = multer({
+  dest: uploadDir,
+  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB
+});
+
+app.get("/health", (req, res) => {
+  res.json({ ok: true, service: "otoran-translate" });
+});
+
+// បកប្រែអត្ថបទ SRT ជា Batch ទៅជាភាសាខ្មែរ
+app.post("/api/translate-srt", async (req, res) => {
   const controller = new AbortController();
-
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
-
-  const onDisconnect = () => {
-    if (!controller.signal.aborted) {
-      controller.abort(createAbortError("Client disconnected"));
-    }
-  };
-
-  req.on("aborted", onDisconnect);
-  res.on("close", () => {
-    if (!res.writableFinished) onDisconnect();
+  req.on("close", () => {
+    if (!res.writableEnded) controller.abort();
   });
 
-  const sendEvent = (eventName, payload) => {
-    if (controller.signal.aborted || res.writableEnded) return;
-    res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  const keepAlive = setInterval(() => {
-    if (!controller.signal.aborted && !res.writableEnded) {
-      res.write(`: ping\n\n`);
-    }
-  }, 15_000);
-
   try {
-    await translateSrtWithProgress(srtText, {
-      targetLang: targetLang || "ភាសាខ្មែរ",
-      batchSize: Number(batchSize) || 12,
-      concurrency: Number(concurrency) || 2,
+    const { srtText, batchSize = 12, concurrency = 2, targetLang = "ភាសាខ្មែរ" } =
+      req.body || {};
+
+    if (!srtText || !String(srtText).trim()) {
+      return res.status(400).json({ error: "សូមបិទភ្ជាប់អត្ថបទ SRT ជាមុន" });
+    }
+
+    const result = await translateSrtWithProgress(String(srtText), {
+      targetLang: String(targetLang || "ភាសាខ្មែរ"),
+      batchSize: Math.max(1, Number(batchSize) || 12),
+      concurrency: Math.max(1, Number(concurrency) || 2),
       signal: controller.signal,
-      onProgress: (info) => {
-        sendEvent(info.status === "completed" ? "completed" : "progress", info);
-      },
-    });
-  } catch (err) {
-    if (isAbortError(err) || controller.signal.aborted) {
-      sendEvent("aborted", { message: "ការបកប្រែត្រូវបានបញ្ឈប់ដោយអ្នកប្រើប្រាស់។" });
-    } else {
-      sendEvent("error", { message: err?.message || "មានបញ្ហាក្នុងពេលបកប្រែ SRT" });
-    }
-  } finally {
-    clearInterval(keepAlive);
-    req.off("aborted", onDisconnect);
-    if (!res.writableEnded) res.end();
-  }
-});
-
-app.post("/api/otoran-full-drama", async (req, res) => {
-  const {
-    inputVideoPath,
-    srtText,
-    storyTitle,
-    scrollText,
-    voice,
-    segmentSeconds,
-    batchSize,
-    concurrency,
-    blurBox,
-    outputMp4Path,
-  } = req.body || {};
-
-  if (!inputVideoPath || !srtText) {
-    return res.status(400).json({ error: "ត្រូវការ inputVideoPath និង srtText" });
-  }
-
-  const controller = new AbortController();
-
-  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
-
-  const onDisconnect = () => {
-    if (!controller.signal.aborted) {
-      controller.abort(createAbortError("Client disconnected"));
-    }
-  };
-
-  req.on("aborted", onDisconnect);
-  res.on("close", () => {
-    if (!res.writableFinished) onDisconnect();
-  });
-
-  const sendEvent = (eventName, payload) => {
-    if (controller.signal.aborted || res.writableEnded) return;
-    res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
-  };
-
-  const keepAlive = setInterval(() => {
-    if (!controller.signal.aborted && !res.writableEnded) {
-      res.write(`: ping\n\n`);
-    }
-  }, 15_000);
-
-  try {
-    const result = await runOtoranFullDrama({
-      inputVideoPath,
-      srtText,
-      storyTitle,
-      scrollText,
-      voice: voice || "km-KH-PisethNeural",
-      segmentSeconds: Number(segmentSeconds) || 180,
-      batchSize: Number(batchSize) || 12,
-      concurrency: Number(concurrency) || 2,
-      blurBox,
-      outputMp4Path: outputMp4Path || "./output/otoran_full_drama.mp4",
-      signal: controller.signal,
-      onProgress: (p) => sendEvent("progress", p),
     });
 
-    sendEvent("completed", { percent: 100, ...result });
+    const outSrtName = `translated_${Date.now()}.srt`;
+    const outSrtPath = path.join(outputDir, outSrtName);
+    fs.writeFileSync(outSrtPath, result.srt, "utf8");
+
+    return res.json({
+      ok: true,
+      srt: result.srt,
+      totalBlocks: result.totalBlocks,
+      srtUrl: `/outputs/${outSrtName}`,
+    });
   } catch (err) {
-    if (isAbortError(err) || controller.signal.aborted) {
-      sendEvent("aborted", { message: "បានបញ្ឈប់ដំណើរការវីដេអូភ្លាមៗ។" });
-    } else {
-      sendEvent("error", { message: err?.message || "មានបញ្ហាក្នុងការដំណើរការវីដេអូ" });
+    if (isAbortError(err)) {
+      return res.status(499).json({ error: "ដំណើរការត្រូវបានបញ្ឈប់" });
     }
-  } finally {
-    clearInterval(keepAlive);
-    req.off("aborted", onDisconnect);
-    if (!res.writableEnded) res.end();
+    console.error("Translate SRT error:", err);
+    return res.status(500).json({
+      error: err?.message || "បរាជ័យក្នុងការបកប្រែ SRT",
+    });
   }
 });
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`Otoran Translate running on http://localhost:${PORT}`);
+// Upload វីដេអូដើម (ចិន ឬ អង់គ្លេស) -> បកប្រែទៅជា SRT ខ្មែរ -> បញ្ចូលសំឡេង AI + ចេញ MP4 ខ្មែរ
+app.post("/api/auto-translate-video", upload.single("video"), async (req, res) => {
+  let videoPath = "";
+  let audioPath = "";
+
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: "សូមជ្រើសរើសឯកសារវីដេអូដើមជាមុន" });
+    }
+
+    videoPath = req.file.path;
+    audioPath = `${videoPath}.mp3`;
+
+    const sourceLang = req.body.sourceLang === "en" ? "អង់គ្លេស" : "ចិន";
+    const voice =
+      req.body.voice === "km-KH-SreymomNeural"
+        ? "km-KH-SreymomNeural"
+        : "km-KH-PisethNeural";
+    const bannerText = String(req.body.bannerText || "").trim();
+    const batchSize = Math.max(1, Number(req.body.batchSize) || 12);
+    const concurrency = Math.max(1, Number(req.body.concurrency) || 2);
+
+    // 1. ទាញសំឡេងពីវីដេអូដើមដោយ FFmpeg
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      videoPath,
+      "-vn",
+      "-acodec",
+      "libmp3lame",
+      "-ar",
+      "16000",
+      "-ac",
+      "1",
+      audioPath,
+    ]);
+
+    // 2. ស្តាប់សំឡេងដើម (ចិន/អង់គ្លេស) ដោយ Gemini ដើម្បីបង្កើត SRT ដើម
+    const audioBuffer = fs.readFileSync(audioPath);
+    const draftRes = await generateWithCooldownFallback(
+      [
+        {
+          inlineData: {
+            mimeType: "audio/mp3",
+            data: audioBuffer.toString("base64"),
+          },
+        },
+        `ស្តាប់សំឡេងភាសា${sourceLang}នេះ ហើយបង្កើតអត្ថបទអនុក្រមទម្រង់ SRT ត្រឹមត្រូវតាមម៉ោង (00:00:00,000 --> 00:00:00,000) ដោយត្រឡប់តែអត្ថបទ SRT សុទ្ធប៉ុណ្ណោះ៖`,
+      ],
+      "អ្នកជាអ្នកបង្កើត SRT ពីសំឡេង។ ត្រឡប់តែទម្រង់ SRT សុទ្ធដោយគ្មាន Markdown។"
+    );
+
+    const rawDraftSrt = String(draftRes.text || "")
+      .replace(/^```srt\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+
+    // 3. បកប្រែ SRT ទៅជាភាសាខ្មែរ
+    const translated = await translateSrtWithProgress(rawDraftSrt, {
+      targetLang: "ភាសាខ្មែរ",
+      batchSize,
+      concurrency,
+    });
+
+    const outSrtName = `khmer_${Date.now()}.srt`;
+    const outSrtPath = path.join(outputDir, outSrtName);
+    fs.writeFileSync(outSrtPath, translated.srt, "utf8");
+
+    // 4. បញ្ចូលសំឡេង MsEdgeTTS ខ្មែរ និង Render ចេញជា MP4 ខ្មែរ
+    const dubbed = await renderKhmerMp4FromSrt({
+      videoPath,
+      srtText: translated.srt,
+      voice,
+      bannerText,
+      outputDir,
+    });
+
+    return res.json({
+      ok: true,
+      sourceLang,
+      voice,
+      srt: translated.srt,
+      srtUrl: `/outputs/${outSrtName}`,
+      mp4Url: dubbed.mp4Url,
+      uploadedVideoName: req.file.originalname,
+    });
+  } catch (err) {
+    console.error("Auto translate video error:", err);
+    return res.status(500).json({
+      error: err?.message || "បរាជ័យក្នុងការបកប្រែវីដេអូដោយស្វ័យប្រវត្តិ",
+    });
+  } finally {
+    if (videoPath) fs.unlink(videoPath, () => {});
+    if (audioPath) fs.unlink(audioPath, () => {});
+  }
 });
+
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`Otoran Translate running on port ${PORT}`);
+});
+                                
