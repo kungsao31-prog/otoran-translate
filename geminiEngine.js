@@ -71,7 +71,7 @@ export function chunkArray(items, size) {
 }
 
 function isKeyCoolingDown(key, now = Date.now()) {
-  const until = keyCooldownUntil.get(key) || 0;
+  const until = keyCooldownUntil.get(key) ?? 0;
   if (until > now) return true;
   if (until !== 0) keyCooldownUntil.delete(key);
   return false;
@@ -92,7 +92,7 @@ function pickAvailableKey() {
     const candidate = API_KEYS[idx];
     if (!isKeyCoolingDown(candidate, now)) {
       rrIndex = (idx + 1) % API_KEYS.length;
-      return { key: candidate, label: `Key#${idx + 1}`, cooledDown: false, waitMs: 0 }; } }  let soonestKey = API_KEYS[0]; let soonestLabel = "Key#1"; let soonestTime = keyCooldownUntil.get(API_KEYS[0]) \vert{}\vert{} Infinity;  API_KEYS.forEach((k, idx) => { const t = keyCooldownUntil.get(k) \vert{}\vert{} Infinity; if (t < soonestTime) { soonestTime = t; soonestKey = k; soonestLabel = `Key#${idx + 1}`;
+      return { key: candidate, label: `Key#${idx + 1}`, cooledDown: false, waitMs: 0 }; } }  let soonestKey = API_KEYS[0]; let soonestLabel = "Key#1"; let soonestTime = keyCooldownUntil.get(API_KEYS[0]) ?? Infinity;  API_KEYS.forEach((k, idx) => { const t = keyCooldownUntil.get(k) ?? Infinity; if (t < soonestTime) { soonestTime = t; soonestKey = k; soonestLabel = `Key#${idx + 1}`;
     }
   });
 
@@ -106,8 +106,8 @@ function pickAvailableKey() {
 }
 
 function isRateLimitError(err) {
-  const status = err?.status || err?.code || err?.response?.status;
-  const msg = String(err?.message || "").toLowerCase();
+  const status = err?.status ?? err?.code ?? err?.response?.status;
+  const msg = String(err?.message ?? "").toLowerCase();
   return (
     status === 429 ||
     msg.includes("429") ||
@@ -118,8 +118,8 @@ function isRateLimitError(err) {
 }
 
 function isTransientError(err) {
-  const status = err?.status || err?.code || err?.response?.status;
-  const msg = String(err?.message || "").toLowerCase();
+  const status = err?.status ?? err?.code ?? err?.response?.status;
+  const msg = String(err?.message ?? "").toLowerCase();
   return (
     isRateLimitError(err) ||
     status === 503 ||
@@ -177,7 +177,7 @@ export async function generateWithCooldownFallback(prompt, systemInstruction = "
       if (isRateLimitError(err)) {
         putKeyOnCooldown(picked.key);
         console.warn(
-          `[Otoran 429 Cooldown] ${picked.label} ផ្អាក ${COOLDOWN_MS / 1000}s -> ប្តូរទៅ ${model} / Key បន្ទាប់` ); await sleepAbortable(250, signal); continue; }  if (isTransientError(err)) { console.warn(`[Otoran Retry] ${picked.label} | ${model} (${err?.status || err?.message})`);
+          `[Otoran 429 Cooldown] ${picked.label} ផ្អាក ${COOLDOWN_MS / 1000}s -> ប្តូរទៅ ${model} / Key បន្ទាប់` ); await sleepAbortable(250, signal); continue; }  if (isTransientError(err)) { console.warn(`[Otoran Retry] ${picked.label} | ${model} (${err?.status ?? err?.message})`);
         await sleepAbortable(Math.min(400 * (attempt + 1), 2000), signal);
         continue;
       }
@@ -187,7 +187,7 @@ export async function generateWithCooldownFallback(prompt, systemInstruction = "
   }
 
   throw new Error(
-    `បរាជ័យបន្ទាប់ពីព្យាយាម ${maxAttempts} ដង: ${lastError?.message || lastError}`
+    `បរាជ័យបន្ទាប់ពីព្យាយាម ${maxAttempts} ដង: ${lastError?.message ?? lastError}`
   );
 }
 
@@ -292,8 +292,8 @@ export async function translateSrtWithProgress(
   const parsedBlocks = blocks.map((block) => {
     const lines = block.split("\n");
     return {
-      indexLine: lines[0]?.trim() || "",
-      timeLine: lines[1]?.trim() || "",
+      indexLine: lines[0]?.trim() ?? "",
+      timeLine: lines[1]?.trim() ?? "",
       speechText: lines.slice(2).join(" ").trim(),
     };
   });
@@ -364,7 +364,7 @@ export async function translateSrtWithProgress(
   const finalSrt = parsedBlocks
     .map((b, idx) => {
       if (!b.timeLine) return b.speechText;
-      const outText = translatedAll[idx] || b.speechText;
+      const outText = translatedAll[idx] ?? b.speechText;
       return `${b.indexLine}\n${b.timeLine}\n${outText}`;
     })
     .join("\n\n");
@@ -381,5 +381,5 @@ export async function translateSrtWithProgress(
   });
 
   return { srt: finalSrt, totalBlocks: parsedBlocks.length };
-       }
-      
+    }
+        
