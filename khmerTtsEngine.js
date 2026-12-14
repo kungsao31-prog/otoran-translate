@@ -1,177 +1,179 @@
-import fs from "fs/promises";
+import fs from "fs";
 import path from "path";
-import { spawn } from "child_process";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
-import { createAbortError, throwIfAborted } from "./geminiEngine.js";
 
-const FFMPEG_BIN = process.env.FFMPEG_PATH || "ffmpeg";
+const execFileAsync = promisify(execFile);
 
-function runFfmpeg(args, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(createAbortError());
-    const proc = spawn(FFMPEG_BIN, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stderr = "";
-
-    const onAbort = () => {
-      proc.kill("SIGKILL");
-      reject(createAbortError());
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-
-    proc.stderr.on("data", (d) => (stderr += d.toString()));
-    proc.on("error", (err) => {
-      signal?.removeEventListener("abort", onAbort);
-      reject(err);
-    });
-    proc.on("close", (code) => {
-      signal?.removeEventListener("abort", onAbort);
-      if (code === 0) resolve();
-      else reject(new Error(`FFmpeg TTS mix exit ${code}: ${stderr.slice(-500)}`));
-    });
-  });
+function parseSrtTimeToMs(timeStr) {
+  const m = String(timeStr || "")
+    .trim()
+    .match(/(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/);
+  if (!m) return 0;
+  return (
+    Number(m[1]) * 3600000 +
+    Number(m[2]) * 60000 +
+    Number(m[3]) * 1000 +
+    Number(m[4])
+  );
 }
 
-export function parseSrtBlocks(srtText) {
-  const blocks = srtText
+function parseSrtBlocks(srtText) {
+  return String(srtText || "")
     .replace(/\r\n/g, "\n")
     .trim()
     .split(/\n\s*\n/)
-    .filter(Boolean);
-
-  const items = [];
-  for (const block of blocks) {
-    const lines = block.split("\n");
-    const m = lines[1]?.match(
-      /(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/
-    );
-    if (!m) continue;
-
-    const startSec = +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000;
-    const endSec = +m[5] * 3600 + +m[6] * 60 + +m[7] + +m[8] / 1000;
-    const text = lines.slice(2).join(" ").trim();
-    if (text) items.push({ startSec, endSec, text });
-  }
-  return items;
+    .map((block) => {
+      const lines = block.split("\n").map((l) => l.trim());
+      if (lines.length < 3) return null;
+      const parts = lines[1].split("-->");
+      if (parts.length < 2) return null;
+      return {
+        startMs: parseSrtTimeToMs(parts[0]),
+        endMs: parseSrtTimeToMs(parts[1]),
+        text: lines.slice(2).join(" ").trim(),
+      };
+    })
+    .filter((b) => b && b.text);
 }
 
-export function sliceSrtForSegment(allItems, segStart, segEnd) {
-  return allItems
-    .filter((it) => it.endSec > segStart && it.startSec < segEnd)
-    .map((it) => ({
-      startSec: Math.max(0, it.startSec - segStart),
-      endSec: Math.min(segEnd - segStart, it.endSec - segStart),
-      text: it.text,
-    }));
+function escapeDrawtext(text) {
+  return String(text || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/:/g, "\\:")
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, " ");
 }
 
-async function synthesizeLineToMp3(text, outFile, voice = "km-KH-PisethNeural", rate = "+5%") {
+async function synthKhmerLineToMp3(text, voice, outMp3Path) {
   const tts = new MsEdgeTTS();
   await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-  const { audioStream } = tts.toStream(text, { rate });
+  const { audioStream } = await tts.toStream(text);
 
-  const chunks = [];
-  for await (const chunk of audioStream) {
-    chunks.push(chunk);
-  }
-  await fs.writeFile(outFile, Buffer.concat(chunks));
-}
-
-export async function buildSegmentDubAudio({
-  segmentItems,
-  segmentDurationSec,
-  workDir,
-  outputAudioPath,
-  voice = "km-KH-PisethNeural",
-  rate = "+5%",
-  ttsConcurrency = 4,
-  signal,
-}) {
-  throwIfAborted(signal);
-  await fs.mkdir(workDir, { recursive: true });
-
-  if (!segmentItems || segmentItems.length === 0) {
-    await runFfmpeg(
-      [
-        "-y",
-        "-f",
-        "lavfi",
-        "-i",
-        "anullsrc=r=44100:cl=stereo",
-        "-t",
-        String(segmentDurationSec),
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        outputAudioPath,
-      ],
-      signal
-    );
-    return outputAudioPath;
-  }
-
-  const generated = new Array(segmentItems.length);
-  let nextIdx = 0;
-
-  async function worker() {
-    while (true) {
-      throwIfAborted(signal);
-      const i = nextIdx++;
-      if (i >= segmentItems.length) break;
-
-      const clipPath = path.join(workDir, `line_${String(i).padStart(4, "0")}.mp3`);
-      await synthesizeLineToMp3(segmentItems[i].text, clipPath, voice, rate);
-      generated[i] = {
-        path: clipPath,
-        delayMs: Math.max(0, Math.round(segmentItems[i].startSec * 1000)),
-      };
-    }
-  }
-
-  await Promise.all(
-    Array.from({ length: Math.min(ttsConcurrency, segmentItems.length) }, () => worker())
-  );
-
-  throwIfAborted(signal);
-
-  const args = [
-    "-y",
-    "-f",
-    "lavfi",
-    "-t",
-    String(segmentDurationSec),
-    "-i",
-    "anullsrc=r=44100:cl=stereo",
-  ];
-  const filters = [];
-  const mixInputs = ["[0:a]"];
-
-  generated.forEach((clip, idx) => {
-    args.push("-i", clip.path);
-    const inputNum = idx + 1;
-    const label = `a${inputNum}`;
-    filters.push(
-      `[${inputNum}:a]aresample=44100,aformat=channel_layouts=stereo,adelay=${clip.delayMs}|${clip.delayMs}[${label}]`
-    );
-    mixInputs.push(`[${label}]`);
+  await new Promise((resolve, reject) => {
+    const writeStream = fs.createWriteStream(outMp3Path);
+    audioStream.pipe(writeStream);
+    audioStream.on("error", reject);
+    writeStream.on("error", reject);
+    writeStream.on("finish", resolve);
   });
-
-  filters.push(
-    `${mixInputs.join("")}amix=inputs=${mixInputs.length}:duration=first:dropout_transition=0:normalize=0[dubbed]`
-  );
-
-  args.push(
-    "-filter_complex",
-    filters.join(";"),
-    "-map",
-    "[dubbed]",
-    "-c:a",
-    "aac",
-    "-b:a",
-    "128k",
-    outputAudioPath
-  );
-
-  await runFfmpeg(args, signal);
-  return outputAudioPath;
 }
+
+export async function renderKhmerMp4FromSrt({
+  videoPath,
+  srtText,
+  voice = "km-KH-PisethNeural",
+  bannerText = "",
+  outputDir,
+}) {
+  fs.mkdirSync(outputDir, { recursive: true });
+  const workDir = path.join(outputDir, `job_${Date.now()}`);
+  fs.mkdirSync(workDir, { recursive: true });
+
+  const blocks = parseSrtBlocks(srtText);
+  const dubbedAudioPath = path.join(workDir, "khmer_track.mp3");
+  const outMp4Name = `khmer_dub_${Date.now()}.mp4`;
+  const outMp4Path = path.join(outputDir, outMp4Name);
+
+  try {
+    if (blocks.length === 0) {
+      throw new Error("មិនមានឃ្លា SRT ខ្មែរគ្រប់គ្រាន់សម្រាប់បញ្ចូលសំឡេងទេ");
+    }
+
+    const validClips = [];
+    for (let i = 0; i < blocks.length; i++) {
+      const clipPath = path.join(workDir, `line_${i}.mp3`);
+      try {
+        await synthKhmerLineToMp3(blocks[i].text, voice, clipPath);
+        if (fs.existsSync(clipPath) && fs.statSync(clipPath).size > 0) {
+          validClips.push({
+            path: clipPath,
+            delayMs: blocks[i].startMs,
+          });
+        }
+      } catch (e) {
+        console.warn(`[MsEdgeTTS skip line ${i + 1}]:`, e?.message || e);
+      }
+    }
+
+    if (validClips.length === 0) {
+      throw new Error("បរាជ័យក្នុងការបង្កើតសំឡេង AI ខ្មែរពី MsEdgeTTS");
+    }
+
+    const inputArgs = [];
+    const filterParts = [];
+    validClips.forEach((clip, idx) => {
+      inputArgs.push("-i", clip.path);
+      const delay = Math.max(0, clip.delayMs);
+      filterParts.push(`[${idx}:a]adelay=${delay}|${delay}[a${idx}]`);
+    });
+    const mixInputs = validClips.map((_, idx) => `[a${idx}]`).join("");
+    filterParts.push(
+      `${mixInputs}amix=inputs=${validClips.length}:normalize=0,volume=1.2[aout]`
+    );
+
+    await execFileAsync("ffmpeg", [
+      "-y",
+      ...inputArgs,
+      "-filter_complex",
+      filterParts.join(";"),
+      "-map",
+      "[aout]",
+      "-c:a",
+      "libmp3lame",
+      "-b:a",
+      "128k",
+      dubbedAudioPath,
+    ]);
+
+    const fontFile =
+      process.env.KHMER_FONT_FILE ||
+      "/usr/share/fonts/truetype/noto/NotoSansKhmer-Bold.ttf";
+
+    const vfFilters = [
+      "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black",
+    ];
+    if (bannerText && fs.existsSync(fontFile)) {
+      const safeText = escapeDrawtext(bannerText);
+      vfFilters.push(
+        `drawtext=fontfile='${fontFile}':text='${safeText}':fontcolor=white:fontsize=36:box=1:boxcolor=black@0.55:boxborderw=10:x=(w-text_w)/2:y=h-h*0.18`
+      );
+    }
+
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-i",
+      videoPath,
+      "-i",
+      dubbedAudioPath,
+      "-filter_complex",
+      `[0:a]volume=0.15[orig];[orig][1:a]amix=inputs=2:duration=first:dropout_transition=2[final_a]`,
+      "-vf",
+      vfFilters.join(","),
+      "-map",
+      "0:v:0",
+      "-map",
+      "[final_a]",
+      "-c:v",
+      "libx264",
+      "-preset",
+      "ultrafast",
+      "-crf",
+      "26",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-shortest",
+      outMp4Path,
+    ]);
+
+    return {
+      mp4FileName: outMp4Name,
+      mp4Url: `/outputs/${outMp4Name}`,
+    };
+  } finally {
+    fs.rm(workDir, { recursive: true, force: true }, () => {});
+  }
+      }
