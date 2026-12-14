@@ -381,4 +381,5 @@ export async function translateSrtWithProgress(
   });
 
   return { srt: finalSrt, totalBlocks: parsedBlocks.length };
-}
+       }
+      
