@@ -5,190 +5,309 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Otoran Translate</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; background: #0f172a; color: #e2e8f0; }
-    textarea, input, select { width: 100%; box-sizing: border-box; margin-top: 6px; margin-bottom: 14px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; }
-    .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-    .btns { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
-    button { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; }
-    #startSrtBtn, #startDramaBtn { background: #2563eb; color: white; }
-    #stopBtn { background: #dc2626; color: white; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .progress-wrap { background: #1e293b; border-radius: 999px; height: 14px; overflow: hidden; margin-bottom: 8px; }
-    .progress-bar { background: #22c55e; height: 100%; width: 0%; transition: width 0.2s ease; }
-    #statusText { margin-bottom: 14px; color: #93c5fd; }
-    hr { border: 0; border-top: 1px solid #334155; margin: 24px 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      margin: 0;
+      padding: 16px;
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: 1.4rem;
+    }
+    label {
+      display: block;
+      font-weight: 600;
+      margin: 8px 0 4px;
+      font-size: 0.92rem;
+    }
+    input[type="text"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      box-sizing: border-box;
+      padding: 9px 10px;
+      border-radius: 7px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.95rem;
+    }
+    textarea {
+      min-height: 110px;
+      resize: vertical;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      padding: 10px 14px;
+      border: none;
+      border-radius: 7px;
+      font-weight: 700;
+      cursor: pointer;
+      font-size: 0.92rem;
+      margin-top: 10px;
+    }
+    .btn-primary {
+      background: #2563eb;
+      color: #fff;
+    }
+    .btn-success {
+      background: #16a34a;
+      color: #fff;
+    }
+    .btn-stop {
+      background: #dc2626;
+      color: #fff;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .status {
+      margin-top: 8px;
+      font-weight: 600;
+      color: #38bdf8;
+    }
+    video {
+      width: 100%;
+      max-height: 460px;
+      border-radius: 8px;
+      background: #000;
+      margin-top: 10px;
+    }
+    .links a {
+      display: inline-block;
+      margin-top: 10px;
+      margin-right: 12px;
+      color: #4ade80;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .links a:hover {
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
-  <h2>Otoran Translate</h2>
+  <div class="container">
+    <h1>Otoran Translate</h1>
 
-  <label>បិទភ្ជាប់អត្ថបទ SRT</label>
-  <textarea id="srtInput" rows="7" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;今天天气很好"></textarea>
+    <!-- ផ្នែកទី ១: Upload វីដេអូដើម (ចិន ឬ អង់គ្លេស) -> បកប្រែទៅខ្មែរ + ចេញ MP4 ខ្មែរ -->
+    <div class="card">
+      <label for="autoVideoFile">ដាក់វីដេអូដើម (ភាសាចិន ឬ អង់គ្លេស) — បកប្រែទៅខ្មែរ និងចេញ MP4</label>
+      <input
+        type="file"
+        id="autoVideoFile"
+        accept="video/mp4,video/quicktime,video/x-matroska,video/webm,video/*"
+      />
 
-  <div class="row">
-    <div>
-      <label>Batch Size (ឃ្លា/កញ្ចប់)</label>
-      <input id="batchSize" type="number" value="12" min="1" max="50" />
+      <div class="row">
+        <div>
+          <label for="sourceVideoLang">ភាសាដើមនៃវីដេអូ</label>
+          <select id="sourceVideoLang">
+            <option value="zh">ចិន (Chinese)</option>
+            <option value="en">អង់គ្លេស (English)</option>
+          </select>
+        </div>
+        <div>
+          <label for="voiceSelect">សំឡេង AI ខ្មែរ</label>
+          <select id="voiceSelect">
+            <option value="km-KH-PisethNeural">Piseth (ប្រុស)</option>
+            <option value="km-KH-SreymomNeural">Sreymom (ស្រី)</option>
+          </select>
+        </div>
+      </div>
+
+      <label for="bannerText">ចំណងជើងរឿងផ្នែកខាងលើ / អក្សរលើវីដេអូ</label>
+      <input
+        type="text"
+        id="bannerText"
+        placeholder="ឧទាហរណ៍៖ រឿងភាគចិន - ភាគបញ្ចប់"
+      />
+
+      <button type="button" id="btnAutoVideo" class="btn-success">
+        បកប្រែវីដេអូទៅខ្មែរ និងផលិត MP4
+      </button>
+      <button type="button" id="btnStop" class="btn-stop" disabled>
+        បញ្ឈប់ភ្លាមៗ
+      </button>
     </div>
-    <div>
-      <label>Concurrency</label>
-      <input id="concurrency" type="number" value="2" min="1" max="5" />
+
+    <!-- ផ្នែកទី ២: បកប្រែ SRT ដោយផ្ទាល់ -->
+    <div class="card">
+      <label for="srtInput">បិទភ្ជាប់អត្ថបទ SRT</label>
+      <textarea id="srtInput">1
+00:00:01,000 --> 00:00:04,000
+今天天气很好</textarea>
+
+      <div class="row">
+        <div>
+          <label for="batchSize">Batch Size (ឃ្លា/កញ្ចប់)</label>
+          <input type="number" id="batchSize" value="12" min="1" max="50" />
+        </div>
+        <div>
+          <label for="concurrency">Concurrency</label>
+          <input type="number" id="concurrency" value="2" min="1" max="6" />
+        </div>
+      </div>
+
+      <button type="button" id="btnTranslateSrt" class="btn-primary">
+        បកប្រែ SRT ជា Batch
+      </button>
     </div>
-    <div>
-      <label>សំឡេង AI ខ្មែរ</label>
-      <select id="voiceSelect">
-        <option value="km-KH-PisethNeural">Piseth (ប្រុស)</option>
-        <option value="km-KH-SreymomNeural">Sreymom (ស្រី)</option>
-      </select>
+
+    <!-- ផ្នែកទី ៣: ស្ថានភាព និងលទ្ធផល SRT / MP4 -->
+    <div class="card">
+      <div id="statusText" class="status">ត្រៀមរួចរាល់</div>
+      <label for="resultBox">លទ្ធផល SRT / ព័ត៌មាន MP4</label>
+      <textarea id="resultBox" readonly placeholder="លទ្ធផលនឹងបង្ហាញនៅទីនេះ..."></textarea>
+
+      <div class="links" id="downloadLinks"></div>
+      <div id="videoPlayerWrap"></div>
     </div>
   </div>
-
-  <hr />
-  <h3>ដំណើរការវីដេអូវែងមួយរឿងចប់ (MP4 តែមួយ)</h3>
-
-  <div class="row">
-    <div>
-      <label>ទីតាំងឯកសារវីដេអូដើមលើ Server</label>
-      <input id="inputVideoPath" placeholder="./uploads/drama.mp4" />
-    </div>
-    <div>
-      <label>ចំណងជើងរឿងផ្នែកខាងលើ</label>
-      <input id="storyTitle" placeholder="រឿងភាគចិន - ភាគបញ្ចប់" />
-    </div>
-    <div>
-      <label>កាត់កង់ (វិនាទី/កង់)</label>
-      <input id="segmentSeconds" type="number" value="180" min="30" max="900" />
-    </div>
-  </div>
-
-  <label>អក្សររត់ពីក្រោមឡើងលើ រៀងរាល់ ៥ នាទី</label>
-  <input id="scrollText" placeholder="ជួយ Subscribe និង Share ដើម្បីទទួលបានវីដេអូថ្មីៗបន្តទៀត!" />
-
-  <div class="btns">
-    <button id="startSrtBtn">បកប្រែ SRT ជា Batch</button>
-    <button id="startDramaBtn">ផលិតវីដេអូពេញលេញ (MP4 តែមួយ)</button>
-    <button id="stopBtn" disabled>បញ្ឈប់ភ្លាមៗ</button>
-  </div>
-
-  <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
-  <div id="statusText">ត្រៀមរួចរាល់</div>
-
-  <label>លទ្ធផល SRT / ព័ត៌មាន MP4</label>
-  <textarea id="resultOutput" rows="9" readonly></textarea>
 
   <script>
-    const startSrtBtn = document.getElementById("startSrtBtn");
-    const startDramaBtn = document.getElementById("startDramaBtn");
-    const stopBtn = document.getElementById("stopBtn");
-    const progressBar = document.getElementById("progressBar");
     const statusText = document.getElementById("statusText");
-    const resultOutput = document.getElementById("resultOutput");
+    const resultBox = document.getElementById("resultBox");
+    const downloadLinks = document.getElementById("downloadLinks");
+    const videoPlayerWrap = document.getElementById("videoPlayerWrap");
+    const btnAutoVideo = document.getElementById("btnAutoVideo");
+    const btnTranslateSrt = document.getElementById("btnTranslateSrt");
+    const btnStop = document.getElementById("btnStop");
 
-    let abortController = null;
+    let currentController = null;
 
-    stopBtn.addEventListener("click", () => {
-      if (abortController && !abortController.signal.aborted) {
-        abortController.abort();
-      }
-    });
-
-    async function consumeSse(url, bodyObj) {
-      abortController = new AbortController();
-      startSrtBtn.disabled = true;
-      startDramaBtn.disabled = true;
-      stopBtn.disabled = false;
-      progressBar.style.width = "0%";
-      resultOutput.value = "";
-      statusText.textContent = "កំពុងចាប់ផ្តើម...";
-
-      try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: abortController.signal,
-          body: JSON.stringify(bodyObj),
-        });
-
-        if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder("utf-8");
-        let buffer = "";
-
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split("\n\n");
-          buffer = frames.pop() || "";
-
-          for (const frame of frames) {
-            if (!frame.trim() || frame.trim().startsWith(":")) continue;
-            let eventName = "message";
-            const dataLines = [];
-            for (const line of frame.split("\n")) {
-              if (line.startsWith("event:")) eventName = line.slice(6).trim();
-              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-            }
-            if (!dataLines.length) continue;
-            const payload = JSON.parse(dataLines.join("\n"));
-
-            if (eventName === "progress") {
-              progressBar.style.width = `${payload.percent || 0}%`;
-              statusText.textContent = payload.message || "";
-            } else if (eventName === "completed") {
-              progressBar.style.width = "100%";
-              statusText.textContent = payload.message || "រួចរាល់ 100%!";
-              resultOutput.value = payload.srt || JSON.stringify(payload, null, 2);
-            } else if (eventName === "aborted") {
-              statusText.textContent = payload.message || "បានបញ្ឈប់។";
-            } else if (eventName === "error") {
-              throw new Error(payload.message);
-            }
-          }
-        }
-      } catch (err) {
-        if (err?.name === "AbortError" || abortController?.signal.aborted) {
-          statusText.textContent = "បានបញ្ឈប់ភ្លាមៗ។";
-        } else {
-          statusText.textContent = "បរាជ័យ៖ " + (err?.message || err);
-        }
-      } finally {
-        startSrtBtn.disabled = false;
-        startDramaBtn.disabled = false;
-        stopBtn.disabled = true;
-        abortController = null;
-      }
+    function setBusy(busy) {
+      btnAutoVideo.disabled = busy;
+      btnTranslateSrt.disabled = busy;
+      btnStop.disabled = !busy;
     }
 
-    startSrtBtn.addEventListener("click", () => {
-      const srtText = document.getElementById("srtInput").value.trim();
-      if (!srtText) return alert("សូមបញ្ចូលអត្ថបទ SRT");
-      consumeSse("/api/translate-srt-stream", {
-        srtText,
-        targetLang: "ភាសាខ្មែរ",
-        batchSize: Number(document.getElementById("batchSize").value) || 12,
-        concurrency: Number(document.getElementById("concurrency").value) || 2,
-      });
+    btnStop.addEventListener("click", () => {
+      if (currentController) {
+        currentController.abort();
+        currentController = null;
+      }
+      setBusy(false);
+      statusText.textContent = "បានបញ្ឈប់ដំណើរការ";
     });
 
-    startDramaBtn.addEventListener("click", () => {
-      const inputVideoPath = document.getElementById("inputVideoPath").value.trim();
+    btnTranslateSrt.addEventListener("click", async () => {
       const srtText = document.getElementById("srtInput").value.trim();
-      if (!inputVideoPath || !srtText) {
-        return alert("សូមបញ្ចូលទីតាំងវីដេអូ និងអត្ថបទ SRT");
+      const batchSize = Number(document.getElementById("batchSize").value) || 12;
+      const concurrency = Number(document.getElementById("concurrency").value) || 2;
+
+      if (!srtText) {
+        alert("សូមបិទភ្ជាប់អត្ថបទ SRT ជាមុន");
+        return;
       }
-      consumeSse("/api/otoran-full-drama", {
-        inputVideoPath,
-        srtText,
-        storyTitle: document.getElementById("storyTitle").value.trim(),
-        scrollText: document.getElementById("scrollText").value.trim(),
-        voice: document.getElementById("voiceSelect").value,
-        segmentSeconds: Number(document.getElementById("segmentSeconds").value) || 180,
-        batchSize: Number(document.getElementById("batchSize").value) || 12,
-        concurrency: Number(document.getElementById("concurrency").value) || 2,
-      });
+
+      currentController = new AbortController();
+      setBusy(true);
+      downloadLinks.innerHTML = "";
+      videoPlayerWrap.innerHTML = "";
+      statusText.textContent = "កំពុងបកប្រែ SRT ទៅជាភាសាខ្មែរ...";
+
+      try {
+        const resp = await fetch("/api/translate-srt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ srtText, batchSize, concurrency, targetLang: "ភាសាខ្មែរ" }),
+          signal: currentController.signal,
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "បរាជ័យក្នុងការបកប្រែ SRT");
+
+        resultBox.value = data.srt || "";
+        statusText.textContent = "បកប្រែ SRT រួចរាល់!";
+        if (data.srtUrl) {
+          downloadLinks.innerHTML = `<a href="${data.srtUrl}" download>ទាញយកឯកសារ .SRT ខ្មែរ</a>`;
+        }
+      } catch (err) {
+        if (err.name === "AbortError") {
+          statusText.textContent = "បានបញ្ឈប់ការបកប្រែ";
+        } else {
+          statusText.textContent = "កំហុស៖ " + (err.message || err);
+          resultBox.value = err.message || String(err);
+        }
+      } finally {
+        currentController = null;
+        setBusy(false);
+      }
+    });
+
+    btnAutoVideo.addEventListener("click", async () => {
+      const fileInput = document.getElementById("autoVideoFile");
+      if (!fileInput.files || !fileInput.files.length) {
+        alert("សូមជ្រើសរើសឯកសារវីដេអូដើម (ចិន ឬ អង់គ្លេស) ជាមុន");
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append("video", fileInput.files[0]);
+      formData.append("sourceLang", document.getElementById("sourceVideoLang").value);
+      formData.append("voice", document.getElementById("voiceSelect").value);
+      formData.append("bannerText", document.getElementById("bannerText").value.trim());
+      formData.append("batchSize", document.getElementById("batchSize").value || "12");
+      formData.append("concurrency", document.getElementById("concurrency").value || "2");
+
+      currentController = new AbortController();
+      setBusy(true);
+      downloadLinks.innerHTML = "";
+      videoPlayerWrap.innerHTML = "";
+      statusText.textContent = "កំពុង Upload វីដេអូ បកប្រែ SRT និងផលិត MP4 ខ្មែរ (អាចចំណាយពេលបន្តិច)...";
+
+      try {
+        const resp = await fetch("/api/auto-translate-video", {
+          method: "POST",
+          body: formData,
+          signal: currentController.signal,
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.error || "បរាជ័យក្នុងការដំណើរការវីដេអូ");
+
+        resultBox.value = data.srt || "";
+        statusText.textContent = "រួចរាល់! វីដេអូ MP4 និង SRT ភាសាខ្មែរត្រូវបានបង្កើត។";
+
+        let linksHtml = "";
+        if (data.mp4Url) {
+          linksHtml += `<a href="${data.mp4Url}" download>ទាញយកវីដេអូ MP4 ខ្មែរ</a>`;
+          videoPlayerWrap.innerHTML = `<video controls src="${data.mp4Url}"></video>`;
+        }
+        if (data.srtUrl) {
+          linksHtml += `<a href="${data.srtUrl}" download>ទាញយកឯកសារ .SRT ខ្មែរ</a>`;
+        }
+        downloadLinks.innerHTML = linksHtml;
+      } catch (err) {
+        if (err.name === "AbortError") {
+          statusText.textContent = "បានបញ្ឈប់ដំណើរការ";
+        } else {
+          statusText.textContent = "កំហុស៖ " + (err.message || err);
+          resultBox.value = err.message || String(err);
+        }
+      } finally {
+        currentController = null;
+        setBusy(false);
+      }
     });
   </script>
 </body>
