@@ -1,1 +1,195 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Otoran Translate</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 24px auto; padding: 0 16px; background: #0f172a; color: #e2e8f0; }
+    textarea, input, select { width: 100%; box-sizing: border-box; margin-top: 6px; margin-bottom: 14px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; }
+    .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .btns { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+    button { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    #startSrtBtn, #startDramaBtn { background: #2563eb; color: white; }
+    #stopBtn { background: #dc2626; color: white; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .progress-wrap { background: #1e293b; border-radius: 999px; height: 14px; overflow: hidden; margin-bottom: 8px; }
+    .progress-bar { background: #22c55e; height: 100%; width: 0%; transition: width 0.2s ease; }
+    #statusText { margin-bottom: 14px; color: #93c5fd; }
+    hr { border: 0; border-top: 1px solid #334155; margin: 24px 0; }
+  </style>
+</head>
+<body>
+  <h2>Otoran Translate</h2>
 
+  <label>បិទភ្ជាប់អត្ថបទ SRT</label>
+  <textarea id="srtInput" rows="7" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;今天天气很好"></textarea>
+
+  <div class="row">
+    <div>
+      <label>Batch Size (ឃ្លា/កញ្ចប់)</label>
+      <input id="batchSize" type="number" value="12" min="1" max="50" />
+    </div>
+    <div>
+      <label>Concurrency</label>
+      <input id="concurrency" type="number" value="2" min="1" max="5" />
+    </div>
+    <div>
+      <label>សំឡេង AI ខ្មែរ</label>
+      <select id="voiceSelect">
+        <option value="km-KH-PisethNeural">Piseth (ប្រុស)</option>
+        <option value="km-KH-SreymomNeural">Sreymom (ស្រី)</option>
+      </select>
+    </div>
+  </div>
+
+  <hr />
+  <h3>ដំណើរការវីដេអូវែងមួយរឿងចប់ (MP4 តែមួយ)</h3>
+
+  <div class="row">
+    <div>
+      <label>ទីតាំងឯកសារវីដេអូដើមលើ Server</label>
+      <input id="inputVideoPath" placeholder="./uploads/drama.mp4" />
+    </div>
+    <div>
+      <label>ចំណងជើងរឿងផ្នែកខាងលើ</label>
+      <input id="storyTitle" placeholder="រឿងភាគចិន - ភាគបញ្ចប់" />
+    </div>
+    <div>
+      <label>កាត់កង់ (វិនាទី/កង់)</label>
+      <input id="segmentSeconds" type="number" value="180" min="30" max="900" />
+    </div>
+  </div>
+
+  <label>អក្សររត់ពីក្រោមឡើងលើ រៀងរាល់ ៥ នាទី</label>
+  <input id="scrollText" placeholder="ជួយ Subscribe និង Share ដើម្បីទទួលបានវីដេអូថ្មីៗបន្តទៀត!" />
+
+  <div class="btns">
+    <button id="startSrtBtn">បកប្រែ SRT ជា Batch</button>
+    <button id="startDramaBtn">ផលិតវីដេអូពេញលេញ (MP4 តែមួយ)</button>
+    <button id="stopBtn" disabled>បញ្ឈប់ភ្លាមៗ</button>
+  </div>
+
+  <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
+  <div id="statusText">ត្រៀមរួចរាល់</div>
+
+  <label>លទ្ធផល SRT / ព័ត៌មាន MP4</label>
+  <textarea id="resultOutput" rows="9" readonly></textarea>
+
+  <script>
+    const startSrtBtn = document.getElementById("startSrtBtn");
+    const startDramaBtn = document.getElementById("startDramaBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const progressBar = document.getElementById("progressBar");
+    const statusText = document.getElementById("statusText");
+    const resultOutput = document.getElementById("resultOutput");
+
+    let abortController = null;
+
+    stopBtn.addEventListener("click", () => {
+      if (abortController && !abortController.signal.aborted) {
+        abortController.abort();
+      }
+    });
+
+    async function consumeSse(url, bodyObj) {
+      abortController = new AbortController();
+      startSrtBtn.disabled = true;
+      startDramaBtn.disabled = true;
+      stopBtn.disabled = false;
+      progressBar.style.width = "0%";
+      resultOutput.value = "";
+      statusText.textContent = "កំពុងចាប់ផ្តើម...";
+
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: abortController.signal,
+          body: JSON.stringify(bodyObj),
+        });
+
+        if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+
+          for (const frame of frames) {
+            if (!frame.trim() || frame.trim().startsWith(":")) continue;
+            let eventName = "message";
+            const dataLines = [];
+            for (const line of frame.split("\n")) {
+              if (line.startsWith("event:")) eventName = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+            }
+            if (!dataLines.length) continue;
+            const payload = JSON.parse(dataLines.join("\n"));
+
+            if (eventName === "progress") {
+              progressBar.style.width = `${payload.percent || 0}%`;
+              statusText.textContent = payload.message || "";
+            } else if (eventName === "completed") {
+              progressBar.style.width = "100%";
+              statusText.textContent = payload.message || "រួចរាល់ 100%!";
+              resultOutput.value = payload.srt || JSON.stringify(payload, null, 2);
+            } else if (eventName === "aborted") {
+              statusText.textContent = payload.message || "បានបញ្ឈប់។";
+            } else if (eventName === "error") {
+              throw new Error(payload.message);
+            }
+          }
+        }
+      } catch (err) {
+        if (err?.name === "AbortError" || abortController?.signal.aborted) {
+          statusText.textContent = "បានបញ្ឈប់ភ្លាមៗ។";
+        } else {
+          statusText.textContent = "បរាជ័យ៖ " + (err?.message || err);
+        }
+      } finally {
+        startSrtBtn.disabled = false;
+        startDramaBtn.disabled = false;
+        stopBtn.disabled = true;
+        abortController = null;
+      }
+    }
+
+    startSrtBtn.addEventListener("click", () => {
+      const srtText = document.getElementById("srtInput").value.trim();
+      if (!srtText) return alert("សូមបញ្ចូលអត្ថបទ SRT");
+      consumeSse("/api/translate-srt-stream", {
+        srtText,
+        targetLang: "ភាសាខ្មែរ",
+        batchSize: Number(document.getElementById("batchSize").value) || 12,
+        concurrency: Number(document.getElementById("concurrency").value) || 2,
+      });
+    });
+
+    startDramaBtn.addEventListener("click", () => {
+      const inputVideoPath = document.getElementById("inputVideoPath").value.trim();
+      const srtText = document.getElementById("srtInput").value.trim();
+      if (!inputVideoPath || !srtText) {
+        return alert("សូមបញ្ចូលទីតាំងវីដេអូ និងអត្ថបទ SRT");
+      }
+      consumeSse("/api/otoran-full-drama", {
+        inputVideoPath,
+        srtText,
+        storyTitle: document.getElementById("storyTitle").value.trim(),
+        scrollText: document.getElementById("scrollText").value.trim(),
+        voice: document.getElementById("voiceSelect").value,
+        segmentSeconds: Number(document.getElementById("segmentSeconds").value) || 180,
+        batchSize: Number(document.getElementById("batchSize").value) || 12,
+        concurrency: Number(document.getElementById("concurrency").value) || 2,
+      });
+    });
+  </script>
+</body>
+</html>
